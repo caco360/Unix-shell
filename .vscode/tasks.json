@@ -1,0 +1,24 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+        "label": "build shell",
+        "type": "shell",
+        "command": "bash",
+        "args": [
+            "-lc",
+            "mkdir -p bin && gcc -Wall -Wextra -Iinclude src/*.c -o bin/unix_shell"
+        ],
+        "options": {
+            "cwd": "${workspaceFolder}"
+        },
+        "problemMatcher": [
+            "$gcc"
+        ],
+        "group": {
+            "kind": "build",
+            "isDefault": true
+        }
+    }
+]
+}
