@@ -34,7 +34,7 @@ static void add_job(pid_t pid, char**args){
     job_count++;
 } 
 
-static void job_done(pid_t pid){
+static void job_done(pid_t pid){//delete?
     for(int i=0;i<job_count;i++){
         if(job_table[i].pid==pid){
             job_table[i].done=1;
@@ -66,6 +66,7 @@ static void print_jobs(){
  * @return
  */
 int execute_command(char* cmd, char** args, int in, int out, int bg) {
+   
     pid_t pid = fork();
     if (pid < 0) {
         perror("fork");
@@ -90,8 +91,8 @@ int execute_command(char* cmd, char** args, int in, int out, int bg) {
         }
 
 
-        execvp(args[0], args);
-        perror(args[0]);   
+        execvp(cmd, args);
+        perror(cmd);   
         _exit(127);
     }
 
@@ -99,7 +100,7 @@ int execute_command(char* cmd, char** args, int in, int out, int bg) {
     if(pid>0){
     if(bg){
         add_job(pid,args);
-        printf("[bg] started pid=%d: %s\n", (int)pid, args[0]);
+        printf("[bg] started pid=%d: %s\n", (int)pid, cmd);
         return 0;
     }
     else{
@@ -108,6 +109,159 @@ int execute_command(char* cmd, char** args, int in, int out, int bg) {
     }
     }
 
+    return EXIT_SUCCESS;
+}
+/*
+int execute_pipe(char**left,char**right,int in, int out, int bg){
+    int fd[2];
+    pid_t pid1,pid2;
+
+
+    if(pipe(fd)==-1){
+        perror("pipe error");
+    }
+
+    pid1=fork();
+
+    if(pid1<0){ perror("fork  error");return 0;}
+
+    // CHILD
+    if (pid1 == 0) {
+        dup2(fd[1], STDOUT_FILENO);
+        close(fd[0]);
+        close(fd[1]);
+
+        if(in>=0){
+            if(dup2(in,STDIN_FILENO)<0) {
+            perror("dup2 error");
+            _exit(1);
+            }
+            close(in);
+        }
+
+        execvp(left[0], left);
+        perror(left[0]);
+        _exit(127);
+    }
+
+    pid2=fork();
+    if (pid2 == 0) {
+        dup2(fd[0], STDIN_FILENO);
+        close(fd[0]);
+        close(fd[1]);
+
+        if(out>=0){
+            if(dup2(out,STDOUT_FILENO)<0) {
+            perror("dup2 error");
+            _exit(1);
+        }
+            close(out);
+        }
+        execvp(right[0], right);
+        perror(right[0]);
+        _exit(127);
+    }
+
+    close(fd[0]);
+    close(fd[1]);
+
+    if (in  >= 0) close(in);
+    if (out >= 0) close(out);
+
+    if (bg) {
+        add_job(pid2, right);
+        printf("[bg] started pid=%d: %s\n", (int)pid2, right[0]);
+        return 0;
+    } else {
+        waitpid(pid1, NULL, 0);
+        waitpid(pid2, NULL, 0);
+        return 0;
+    }
+    
+
+    return EXIT_SUCCESS;
+
+} */
+
+int execute_pipeline(char ***seq,int n, int in, int out, int bg){
+    int previous_read=-1;
+    pid_t *pids = calloc(n, sizeof(pid_t));//store child pid's for wait
+    for(int i=0;i<n;i++){
+        int fd[2];
+
+        //create pipe exept last stage
+        if(i<n-1){
+            if(pipe(fd)==-1){
+                perror("pipe error");
+                if (previous_read >= 0) close(previous_read);
+                if (in  >= 0) close(in);
+                if (out >= 0) close(out);
+                free(pids);
+                return 0;
+            }
+        }
+        pid_t pid= fork();
+        if(pid<0){
+            perror("fork error");
+            if (previous_read >= 0) close(previous_read);
+            if (fd[0] >= 0) close(fd[0]);
+            if (fd[1] >= 0) close(fd[1]);
+            if (in  >= 0) close(in);
+            if (out >= 0) close(out);
+            free(pids);
+            return 0;
+        }
+        
+        if(pid==0){//child
+            if(i>0){//if not first stage
+                if(dup2(previous_read,STDIN_FILENO)<0) {perror("dup2 error");  _exit(1);}
+            }
+            else if(in>=0){
+                if(dup2(in,STDIN_FILENO)<0) {perror("dup2 error");  _exit(1);}
+            }
+
+            if(i<n-1){//if not last stage
+                if(dup2(fd[1],STDOUT_FILENO)<0) {perror("dup2 error");  _exit(1);}
+            }
+            else if (out >= 0) {
+                if (dup2(out, STDOUT_FILENO) < 0) { perror("dup2 error"); _exit(1); }
+            }
+
+            //close everything
+            if (previous_read >= 0) close(previous_read);
+            if (fd[0] >= 0) close(fd[0]);
+            if (fd[1] >= 0) close(fd[1]);
+            if (in  >= 0) close(in);
+            if (out >= 0) close(out);
+
+            execvp(seq[i][0], seq[i]);
+            perror(seq[i][0]);
+            _exit(127);
+        }
+
+        //parent
+        pids[i]=pid;//store pid of child
+        previous_read = fd[0];  
+        if (fd[1] >= 0) close(fd[1]);
+    }
+
+    if (previous_read >= 0) close(previous_read);
+    if (in  >= 0) close(in);
+    if (out >= 0) close(out);
+
+    if (bg) {
+            // add last stage
+            add_job(pids[n-1], seq[n-1]);
+            free(pids);
+            return 0;
+        } 
+
+        else {
+            int status;
+            for (int i = 0; i < n; i++) waitpid(pids[i], &status, 0);
+            free(pids);
+            return 0;
+        }
     return EXIT_SUCCESS;
 }
 
@@ -120,7 +274,6 @@ int execute(struct cmdline *l){
     
     
 
-    printf("TODO: Execute the command\n");
     int i,j;
     int fd_in = -1, fd_out = -1;
     if (l->in){
@@ -154,17 +307,27 @@ int execute(struct cmdline *l){
     }
     if(num_seq==0) return EXIT_SUCCESS;
 
-    
+    if(num_seq==1){
         char**argv=l->seq[0];
-
         if (argv && argv[0] && strcmp(argv[0], "jobs") == 0) {
-        print_jobs();
-        return EXIT_SUCCESS;
+             print_jobs();
+            return EXIT_SUCCESS;
         }
-
-        execute_command(NULL, argv, fd_in, fd_out, l->bg);
+        execute_command(argv[0], argv, fd_in, fd_out, l->bg);
         if (fd_in  >= 0) close(fd_in);
         if (fd_out >= 0) close(fd_out);
+    }
+   
+    if(num_seq>=2){
+        return execute_pipeline(l->seq,num_seq , fd_in, fd_out, l->bg);
+    }
+
+    
+    
+
+    
+    
+
 
     /* Display each command of the pipe */
     for (i=0; l->seq[i]!=0; i++) {
