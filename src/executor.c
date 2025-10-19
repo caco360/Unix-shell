@@ -9,23 +9,25 @@
 
 #define MAX_JOBS 64
 
-struct job{
+struct job{        //store jobs/processes 
     pid_t pid;
     char  cmd[256];
     int   done; //0: running, 1: done
 };
-static struct job job_table[MAX_JOBS];
+static struct job job_table[MAX_JOBS]; //array of jobs.
 static int job_count = 0;
 
 static void add_job(pid_t pid, char**args){
     if (job_count >= MAX_JOBS)
         return;
 
+    //update array    
     job_table[job_count].pid=pid;
     job_table[job_count].done=0;
     job_table[job_count].cmd[0]='\0'; //null
 
     for (int i = 0; args && args[i] && i <10; i++) {
+        //these lines fill cmd: ex: { "echo", "hello", "world", NULL } ->echo hello world  
         strncat(job_table[job_count].cmd, args[i],
                 sizeof(job_table[job_count].cmd) - strlen(job_table[job_count].cmd) - 2);
         strncat(job_table[job_count].cmd, " ",
@@ -34,14 +36,6 @@ static void add_job(pid_t pid, char**args){
     job_count++;
 } 
 
-static void job_done(pid_t pid){//delete?
-    for(int i=0;i<job_count;i++){
-        if(job_table[i].pid==pid){
-            job_table[i].done=1;
-            break;
-        }
-    }
-}
 
 static void print_jobs(){
     for(int i=0;i<job_count;i++){
@@ -65,7 +59,7 @@ static void print_jobs(){
  * @param bg
  * @return
  */
-int execute_command(char* cmd, char** args, int in, int out, int bg) {
+int execute_command(char* cmd, char** args, int in, int out, int bg) { //execute command when there is no pipes
    
     pid_t pid = fork();
     if (pid < 0) {
@@ -91,19 +85,19 @@ int execute_command(char* cmd, char** args, int in, int out, int bg) {
         }
 
 
-        execvp(cmd, args);
+        execvp(cmd, args); //run process stored in cmd 
         perror(cmd);   
         _exit(127);
     }
 
     //PARENT
     if(pid>0){
-    if(bg){
+    if(bg){      //dont wait and store job in array  
         add_job(pid,args);
         printf("[bg] started pid=%d: %s\n", (int)pid, cmd);
         return 0;
     }
-    else{
+    else{      //if bg==0, wait child  
         int status;
         waitpid(pid,&status,0);
     }
@@ -111,96 +105,27 @@ int execute_command(char* cmd, char** args, int in, int out, int bg) {
 
     return EXIT_SUCCESS;
 }
-/*
-int execute_pipe(char**left,char**right,int in, int out, int bg){
-    int fd[2];
-    pid_t pid1,pid2;
 
-
-    if(pipe(fd)==-1){
-        perror("pipe error");
-    }
-
-    pid1=fork();
-
-    if(pid1<0){ perror("fork  error");return 0;}
-
-    // CHILD
-    if (pid1 == 0) {
-        dup2(fd[1], STDOUT_FILENO);
-        close(fd[0]);
-        close(fd[1]);
-
-        if(in>=0){
-            if(dup2(in,STDIN_FILENO)<0) {
-            perror("dup2 error");
-            _exit(1);
-            }
-            close(in);
-        }
-
-        execvp(left[0], left);
-        perror(left[0]);
-        _exit(127);
-    }
-
-    pid2=fork();
-    if (pid2 == 0) {
-        dup2(fd[0], STDIN_FILENO);
-        close(fd[0]);
-        close(fd[1]);
-
-        if(out>=0){
-            if(dup2(out,STDOUT_FILENO)<0) {
-            perror("dup2 error");
-            _exit(1);
-        }
-            close(out);
-        }
-        execvp(right[0], right);
-        perror(right[0]);
-        _exit(127);
-    }
-
-    close(fd[0]);
-    close(fd[1]);
-
-    if (in  >= 0) close(in);
-    if (out >= 0) close(out);
-
-    if (bg) {
-        add_job(pid2, right);
-        printf("[bg] started pid=%d: %s\n", (int)pid2, right[0]);
-        return 0;
-    } else {
-        waitpid(pid1, NULL, 0);
-        waitpid(pid2, NULL, 0);
-        return 0;
-    }
-    
-
-    return EXIT_SUCCESS;
-
-} */
-
-int execute_pipeline(char ***seq,int n, int in, int out, int bg){
+int execute_pipeline(char ***seq,int n, int in, int out, int bg){ //execute command with pipeline 
     int previous_read=-1;
     pid_t *pids = calloc(n, sizeof(pid_t));//store child pid's for wait
-    for(int i=0;i<n;i++){
-        int fd[2];
+    for(int i=0;i<n;i++){  //loop for each stage
+        int fd[2];   //file descriptor array for pipe
 
         //create pipe exept last stage
         if(i<n-1){
-            if(pipe(fd)==-1){
+            if(pipe(fd)==-1){  
                 perror("pipe error");
                 if (previous_read >= 0) close(previous_read);
                 if (in  >= 0) close(in);
                 if (out >= 0) close(out);
-                free(pids);
+                free(pids);//free after calloc
                 return 0;
             }
         }
+
         pid_t pid= fork();
+
         if(pid<0){
             perror("fork error");
             if (previous_read >= 0) close(previous_read);
@@ -241,7 +166,7 @@ int execute_pipeline(char ***seq,int n, int in, int out, int bg){
 
         //parent
         pids[i]=pid;//store pid of child
-        previous_read = fd[0];  
+        previous_read = (i < n - 1) ? fd[0] : -1;//if last stage previous_read=-1, else =fd[0]           
         if (fd[1] >= 0) close(fd[1]);
     }
 
@@ -274,7 +199,7 @@ int execute(struct cmdline *l){
     
     
 
-    int i,j;
+    int i;
     int fd_in = -1, fd_out = -1;
     if (l->in){
         fd_in=open(l->in,O_RDONLY);//open file read only
@@ -309,8 +234,8 @@ int execute(struct cmdline *l){
 
     if(num_seq==1){
         char**argv=l->seq[0];
-        if (argv && argv[0] && strcmp(argv[0], "jobs") == 0) {
-             print_jobs();
+        if (argv && argv[0] && strcmp(argv[0], "jobs") == 0) { //print jobs if jobs written 
+            print_jobs();
             return EXIT_SUCCESS;
         }
         execute_command(argv[0], argv, fd_in, fd_out, l->bg);
@@ -322,21 +247,15 @@ int execute(struct cmdline *l){
         return execute_pipeline(l->seq,num_seq , fd_in, fd_out, l->bg);
     }
 
-    
-    
-
-    
-    
-
-
+        
     /* Display each command of the pipe */
-    for (i=0; l->seq[i]!=0; i++) {
+   /* for (i=0; l->seq[i]!=0; i++) {
         char **cmd = l->seq[i];
         printf("seq[%d]: ", i);
         for (j=0; cmd[j]!=0; j++) {
             printf("'%s' ", cmd[j]);
         }
         printf("\n");
-    }
+    }*/
     return EXIT_SUCCESS;
 }
